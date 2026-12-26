@@ -1,11 +1,17 @@
 {
-    "domain": "bmr",
-    "name": "BMR HC64",
-    "documentation": "https://github.com/chylek/HomeAssistant-BMR",
-    "dependencies": [],
-    "codeowners": ["@slesinger", "@chylek"],
-    "config_flow": true,
-    "iot_class": "local_polling",
-    "version": "2.4.0",
-    "requirements": ["cachetools", "asyncache"]
-  }
+  "domain": "bmr",
+  "name": "BMR HC64",
+  "codeowners": [
+    "@slesinger",
+    "@chylek"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/chylek/HomeAssistant-BMR",
+  "iot_class": "local_polling",
+  "requirements": [
+    "cachetools",
+    "asyncache"
+  ],
+  "version": "2.4.0"
+}
