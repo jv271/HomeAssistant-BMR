@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
 )
 
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.helpers.typing import StateType
 from typing import Optional
 
@@ -52,7 +52,21 @@ async def async_setup_entry(
                 translation_key="ventilation_speed",
             ),
             "ventilation", "power"
-        )
+        ),
+        BmrSensor(
+            coordinator,
+            SensorEntityDescription(
+                name="Clock offset",
+                key="clock_offset",
+                icon="mdi:clock-alert-outline",
+                device_class=SensorDeviceClass.DURATION,
+                state_class=SensorStateClass.MEASUREMENT,
+                native_unit_of_measurement=UnitOfTime.SECONDS,
+                entity_category=EntityCategory.DIAGNOSTIC,
+                translation_key="clock_offset",
+            ),
+            "clock_offset", None
+        ),
     ]
     if coordinator.data and coordinator.data.get("outdoor_temperature") is not None:
         # only units with the WTR01 module report outdoor temperature

@@ -5,11 +5,11 @@
 import asyncio
 import logging
 import re
+import time
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Tuple, TypedDict
 
-import backoff
 from aiohttp import ClientSession, FormData
 from asyncache import cached
 from cachetools import LRUCache, TTLCache
@@ -22,7 +22,10 @@ _LOGGER = logging.getLogger(__name__)
 
 CACHE_DEFAULT_MAXSIZE = 128
 CACHE_DEFAULT_TTL = 10
-BACKOFF_TRIES = 5
+AUTH_MIN_INTERVAL = 5  # seconds - a login done this recently is reused by requests failing in parallel
+# the login hash depends on the day of month - try today first, then the neighbouring days in case the
+# controller clock is off around midnight
+LOGIN_DAY_OFFSETS = (0, -1, 1)
 DEFAULT_HEADERS = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}
 DEFAULT_REQ_DATA = {"param": "+"}
 
@@ -38,6 +41,10 @@ def is_valid_ventilation_program(text: str) -> bool:
 
 class AuthException(Exception):
     pass
+
+
+class NeedsAuthException(Exception):
+    """The controller answered as if this client was not logged in."""
 
 
 BMR_SHUTTER_OPEN = 0
@@ -126,8 +133,27 @@ class Bmr:
         # read-modify-write, otherwise rooms changed in parallel (one HA service call on several rooms) get lost
         self._assignment_lock = asyncio.Lock()
         self._ventilation_lock = asyncio.Lock()
+        self._auth_lock = asyncio.Lock()
+        self._last_auth: Optional[float] = None  # time.monotonic() of the last successful login
+        self._day_offset = 0  # day offset (from HA's date) the controller accepted at the last login
 
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
+    async def _request(self, url: str, data: Dict[str, Any], headers: Optional[Dict[str, str]],
+                       allow_empty: bool) -> str:
+        """Send one POST request, raise NeedsAuthException if the reply says we are not logged in."""
+        async with self.session.post(f"{self.base_url}/{url}",
+                                     data=FormData(data),
+                                     headers=headers,
+                                     timeout=TIMEOUT) as response:
+            resp = await response.text()
+        # A controller that is not logged in (e.g. after it restarts, or after an idle web UI tab sent
+        # "timeout") answers every request with a string of NUL characters, some firmwares with the
+        # HTML login page instead of the data.
+        if not allow_empty and resp.replace("\0", "").strip() == "":
+            raise NeedsAuthException("Empty response - need to re-authenticate")
+        if resp.lstrip().lower().startswith(("<!doctype", "<html")):
+            raise NeedsAuthException("HTML page instead of data - need to re-authenticate")
+        return resp
+
     async def _post(self,
                     url: str,
                     data: Dict[str, Any] = DEFAULT_REQ_DATA,
@@ -136,8 +162,8 @@ class Bmr:
                     ) -> str:
         """Send a POST request to the BMR controller.
 
-        Tries to send a POST request to the BMR controller. If the request
-        fails, it will try to re-authenticate and then re-send the request.
+        If the request fails, log in again and resend it once. There is deliberately no other retry
+        layer: nested retries multiplied the requests into a storm while the controller refused logins.
 
         Args:
             url: URL to send the request to.
@@ -150,45 +176,48 @@ class Bmr:
             Response text from the server.
         """
         try:
-            async with self.session.post(f"{self.base_url}/{url}",
-                                         data=FormData(data),
-                                         headers=headers,
-                                         timeout=TIMEOUT) as response:
-                resp = await response.text()
-                # A controller that is not logged in (e.g. after it restarts, or after an idle web UI tab sent
-                # "timeout") answers every request with a string of NUL characters, some firmwares with the
-                # HTML login page instead of the data.
-                if not allow_empty and resp.replace("\0", "").strip() == "":
-                    raise Exception("Empty response - need to re-authenticate")
-                if resp.lstrip().lower().startswith(("<!doctype", "<html")):
-                    raise Exception("HTML page instead of data - need to re-authenticate")
-                return resp
-        except Exception:
-            _LOGGER.debug(f"Error while posting to {url}", exc_info=True)
-            # authentication may solve the issue, backoff will resend the request
-            await self.authenticate()
-            raise  # re-raise the exception
+            return await self._request(url, data, headers, allow_empty)
+        except Exception as err:
+            _LOGGER.debug("Request %s failed (%r), logging in again and retrying once", url, err)
+        await self.authenticate()
+        return await self._request(url, data, headers, allow_empty)
 
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
-    async def authenticate(self):
+    async def _login(self, day: int) -> bool:
+        """Send one login request with credentials hashed for the given day of month."""
+
+        def bmr_hash(value: str) -> str:
+            return "".join(f"{ord(c) ^ (day << 2):02x}" for c in value).upper()
+
+        data = {"loginName": bmr_hash(self._user), "passwd": bmr_hash(self._password)}
+        async with self.session.post(f"{self.base_url}/menu.html", data=FormData(data),
+                                     timeout=TIMEOUT) as response:
+            return "res_error_title" not in await response.text()
+
+    async def authenticate(self) -> None:
         """Login to BMR controller. Note that BMR controller is using a kinda
         weird and insecure authentication mechanism - it looks like it's
         just remembering the username and IP address of the logged-in user.
-        """
 
-        def bmr_hash(value: str) -> str:
-            output = ""
-            day = date.today().day
-            for c in value:
-                tmp = ord(c) ^ (day << 2)
-                output = output + hex(tmp)[2:].zfill(2)
-            return output.upper()
-        _LOGGER.debug("Authenticating to BMR controller")
-        data = {"loginName": bmr_hash(self._user), "passwd": bmr_hash(self._password)}
-        async with self.session.post(f"{self.base_url}/menu.html", data=FormData(data)) as response:
-            if "res_error_title" in await response.text():
-                raise AuthException("Authentication failed, check username/password")
-            return True
+        The credentials are XORed with the day of month and the controller checks them against its own
+        clock. If that clock is off (it has no NTP), logins fail around midnight, so the neighbouring
+        days are tried as well and the accepted one is remembered.
+        """
+        async with self._auth_lock:
+            if self._last_auth is not None and time.monotonic() - self._last_auth < AUTH_MIN_INTERVAL:
+                return  # another request has just logged in
+            today = date.today()
+            offsets = [self._day_offset] + [o for o in LOGIN_DAY_OFFSETS if o != self._day_offset]
+            for offset in offsets:
+                _LOGGER.debug("Authenticating to BMR controller (day offset %+d)", offset)
+                if await self._login((today + timedelta(days=offset)).day):
+                    if offset != self._day_offset:
+                        log = _LOGGER.info if offset == 0 else _LOGGER.warning
+                        log("BMR controller accepted the login for day offset %+d - its clock is %s",
+                            offset, "in sync again" if offset == 0 else "off, synchronize it")
+                    self._day_offset = offset
+                    self._last_auth = time.monotonic()
+                    return
+            raise AuthException("Authentication failed, check username/password")
 
     @cached(LRUCache(maxsize=1))
     async def getUniqueId(self):
@@ -206,7 +235,6 @@ class Bmr:
         ).hexdigest()[:8]
 
     @cached(LRUCache(maxsize=1))
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getNumCircuits(self):
         """Get the number of heating circuits."""
         return int(await self._post("numOfRooms"))
@@ -301,7 +329,6 @@ class Bmr:
             # let's remove the user offset then
             await self.setManualTemp(circuit_id, 0, 0)
 
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getCircuit(self, circuit_id: int, skip_override_check: bool = False) -> "BmrCircuitData":
         """Get circuit status.
 
@@ -541,7 +568,6 @@ class Bmr:
         data = {"modeID": "{:02d}".format(schedule_id)}
         return "true" in await self._post("deleteMode", data)
 
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getSummerMode(self):
         """Return True if summer mode is currently activated."""
         val = await self._post("loadSummerMode")
@@ -589,7 +615,6 @@ class Bmr:
                 summer_on = False
             return assignments, summer_on
 
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getLowMode(self) -> "BmrLowModeData":
         """Get status of the LOW mode."""
         response_text = await self._post("loadLows")
@@ -769,7 +794,6 @@ class Bmr:
         return "true" in await self._post("saveAssignmentModes", data)
 
     @cached(TTLCache(maxsize=1, ttl=CACHE_DEFAULT_TTL))
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getHDO(self):
         """Get status of the HDO (remote grid control) mode."""
         return await self._post("loadHDO") == "1"
@@ -875,7 +899,6 @@ class Bmr:
             return None
 
     @cached(TTLCache(maxsize=1, ttl=CACHE_DEFAULT_TTL))
-    @backoff.on_exception(backoff.expo, Exception, max_tries=BACKOFF_TRIES)
     async def getVentilation(self) -> Dict[str, int]:
         """
         Get the status of the ventilation system.
@@ -949,6 +972,28 @@ class Bmr:
         if await self.getVentilationProgram(program_id) != text:
             raise Exception("The controller did not save the ventilation program")
 
+    async def getDateTime(self) -> Tuple[datetime, bool]:
+        """Read the controller clock (local time, naive datetime).
+
+        The controller has no NTP, its clock drifts. Example response: "2026-12-2618:35" - the date in the
+        first 10 characters, the time in the next 5. Seconds are used if the firmware sends them.
+
+        Returns:
+            The clock value and True if it includes seconds (False: whole minutes only).
+        """
+        text = (await self._post("loadDateTime", {"param": " "})).strip("\0\r\n ")
+        match = re.match(r"(\d{4}-\d{2}-\d{2})\s*(\d{2}:\d{2})(?::(\d{2}))?", text)
+        if not match:
+            raise ValueError(f"Unexpected loadDateTime reply: {text!r}")
+        value = datetime.strptime(f"{match[1]} {match[2]}", "%Y-%m-%d %H:%M")
+        if match[3]:
+            return value.replace(second=int(match[3])), True
+        return value, False
+
+    async def setDateTime(self, value: datetime) -> None:
+        """Set the controller clock (local time). The controller takes whole minutes only."""
+        await self._post("saveDateTime", {"dateTime": value.strftime("%Y-%m-%d%H:%M")}, allow_empty=True)
+
     async def getAllData(self) -> "BmrAllData":
         """Get all data from the BMR controller."""
         # iterate over all circuits and get their data
@@ -1018,6 +1063,7 @@ class Bmr:
             "low_mode": low_mode,
             "outdoor_temperature": outdoor_temperature,
             "shutters": shutters,
+            "clock_offset": None,
         }
 
 
@@ -1058,6 +1104,7 @@ class BmrAllData(TypedDict):
     low_mode: Optional[BmrLowModeData]
     outdoor_temperature: Optional[float]
     shutters: List["BmrRollerShutterData"]
+    clock_offset: Optional[float]  # minutes, controller clock minus HA time; filled in by the coordinator
 
 
 class BmrVentilationSettings(TypedDict):
