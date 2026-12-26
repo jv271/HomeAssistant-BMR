@@ -9,6 +9,7 @@
   "dependencies": [],
   "documentation": "https://github.com/chylek/HomeAssistant-BMR",
   "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/chylek/HomeAssistant-BMR/issues",
   "requirements": [
     "cachetools",
     "asyncache"
