@@ -5,6 +5,7 @@
       "climate",
       "sensor",
       "binary_sensor",
+      "button",
       "switch",
       "cover",
       "fan"
