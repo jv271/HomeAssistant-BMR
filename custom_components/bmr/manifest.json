@@ -7,6 +7,5 @@
     "config_flow": true,
     "iot_class": "local_polling",
     "version": "2.4.0",
-    "requirements": ["cachetools", "asyncache"],
-    "translations": ["translations"]
+    "requirements": ["cachetools", "asyncache"]
   }
