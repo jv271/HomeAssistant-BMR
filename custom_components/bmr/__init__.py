@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN, CONF_DATA_COORDINATOR, CONF_CAN_COOL, CONF_SCAN_INTERVAL, CONF_CLOCK_SYNC, CONF_CLOCK_MAX_DRIFT,
     CONF_CLOCK_CHECK_INTERVAL, DEFAULT_SCAN_INTERVAL, DEFAULT_CLOCK_SYNC, DEFAULT_CLOCK_MAX_DRIFT,
-    DEFAULT_CLOCK_CHECK_INTERVAL,
+    DEFAULT_CLOCK_CHECK_INTERVAL, MIN_CLOCK_MAX_DRIFT,
 )
 from .client import Bmr, BmrAllData
 
@@ -67,7 +67,11 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 CLOCK_SYNC_BLACKOUT_START = dt_time(23, 55)
 CLOCK_SYNC_BLACKOUT_END = dt_time(0, 5)
 CLOCK_SYNC_DELAY = 0.3  # seconds after a minute starts when the new time is written
-CLOCK_SYNC_TOLERANCE = 3  # seconds - a larger offset right after the sync means it did not take
+# The controller keeps its own seconds when it is set (it takes the date, hours and minutes only), so a sync can move
+# its clock by whole minutes only: the best result is an offset within +-30 s, never zero.
+CLOCK_SYNC_TOLERANCE = 30  # seconds - a larger offset right after the sync means it did not take
+CLOCK_SYNC_SETTLE = 60  # seconds to wait after a write before the result is measured
+CLOCK_SYNC_MAX_WRITES = 2  # a second write corrects the minute if the first one left the clock over 30 s off
 CLOCK_PRECISION = 1.0  # seconds - a full measurement narrows the offset down to this
 CLOCK_EPSILON = 0.5  # seconds - allowance for request latency and timer jitter
 CLOCK_MAX_READS = 12  # reads of one measurement (a full one needs about 7)
@@ -197,28 +201,39 @@ class BmrCoordinator(DataUpdateCoordinator[BmrAllData]):
                 if self.clock_offset is None or not within:
                     self.clock_offset = offset
                     self._async_publish_clock_offset()
+                threshold = max(threshold, MIN_CLOCK_MAX_DRIFT)
                 if within or abs(offset) < threshold:
                     return
                 _LOGGER.warning("BMR controller clock is off by %.1f s", offset)
                 if not options.get(CONF_CLOCK_SYNC, DEFAULT_CLOCK_SYNC):
                     return
-            await self._async_set_clock()
-            offset, within = await self._async_measure_clock_offset(CLOCK_SYNC_TOLERANCE)
-            self.clock_offset = offset
-            self._async_publish_clock_offset()
-            if not within:
-                raise HomeAssistantError(
-                    f"The BMR controller did not take the new time, it is off by {offset} s")
+            correction = 0  # minutes added to HA's time when it is written
+            for _ in range(CLOCK_SYNC_MAX_WRITES):
+                await self._async_set_clock(correction)
+                # measured exactly (not only checked), the offset left by the controller's own seconds is shown
+                offset, _ = await self._async_measure_clock_offset(None)
+                self.clock_offset = offset
+                self._async_publish_clock_offset()
+                if abs(offset) <= CLOCK_SYNC_TOLERANCE + CLOCK_EPSILON:
+                    _LOGGER.info("BMR controller clock synchronized, now off by %.1f s", offset)
+                    return
+                correction -= round(offset / 60)
+            raise HomeAssistantError(f"The BMR controller did not take the new time, it is off by {offset} s")
 
-    async def _async_set_clock(self) -> None:
-        """Set the controller clock to HA's local time; it takes whole minutes, so write as a minute starts."""
+    async def _async_set_clock(self, correction: int = 0) -> None:
+        """Set the controller clock to HA's local time plus `correction` minutes, as an HA minute starts.
+
+        The controller takes whole minutes and keeps its own seconds, so the result is checked by the caller.
+        """
         now = dt_util.now()
         await asyncio.sleep(60 - now.second - now.microsecond / 1e6 + CLOCK_SYNC_DELAY)
-        target = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
-        if target.time() >= CLOCK_SYNC_BLACKOUT_START or target.time() < CLOCK_SYNC_BLACKOUT_END:
+        current = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+        target = current + timedelta(minutes=correction)
+        if current.time() >= CLOCK_SYNC_BLACKOUT_START or current.time() < CLOCK_SYNC_BLACKOUT_END:
             raise HomeAssistantError("The BMR clock is not set between 23:55 and 00:05, try again later")
         await self.client.setDateTime(target)
         _LOGGER.info("BMR controller clock set to %s", target)
+        await asyncio.sleep(CLOCK_SYNC_SETTLE)  # the controller may take the new time only at its next minute
 
     def _async_publish_clock_offset(self) -> None:
         if self.data is not None:

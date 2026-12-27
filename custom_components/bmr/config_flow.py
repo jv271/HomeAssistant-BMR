@@ -20,6 +20,7 @@ from .const import (
     DOMAIN, CannotConnect, CONF_CAN_COOL, CONF_DATA_COORDINATOR, CONF_VENTILATION_PROGRAM, CONF_SCAN_INTERVAL,
     CONF_CLOCK_SYNC, CONF_CLOCK_MAX_DRIFT, CONF_CLOCK_CHECK_INTERVAL, DEFAULT_SCAN_INTERVAL, MIN_SCAN_INTERVAL,
     MAX_SCAN_INTERVAL, DEFAULT_CLOCK_SYNC, DEFAULT_CLOCK_MAX_DRIFT, DEFAULT_CLOCK_CHECK_INTERVAL,
+    MIN_CLOCK_MAX_DRIFT, MAX_CLOCK_MAX_DRIFT,
 )
 from .client import Bmr, AuthException
 
@@ -110,8 +111,9 @@ class BMROptionsFlow(OptionsFlow):
                 vol.All(number(MIN_SCAN_INTERVAL, MAX_SCAN_INTERVAL, "s"), vol.Coerce(int)),
             vol.Required(CONF_CLOCK_SYNC, default=options.get(CONF_CLOCK_SYNC, DEFAULT_CLOCK_SYNC)):
                 BooleanSelector(),
-            vol.Required(CONF_CLOCK_MAX_DRIFT, default=options.get(CONF_CLOCK_MAX_DRIFT, DEFAULT_CLOCK_MAX_DRIFT)):
-                vol.All(number(5, 60, "s"), vol.Coerce(int)),
+            vol.Required(CONF_CLOCK_MAX_DRIFT, default=max(
+                    options.get(CONF_CLOCK_MAX_DRIFT, DEFAULT_CLOCK_MAX_DRIFT), MIN_CLOCK_MAX_DRIFT)):
+                vol.All(number(MIN_CLOCK_MAX_DRIFT, MAX_CLOCK_MAX_DRIFT, "s"), vol.Coerce(int)),
             vol.Required(CONF_CLOCK_CHECK_INTERVAL,
                          default=options.get(CONF_CLOCK_CHECK_INTERVAL, DEFAULT_CLOCK_CHECK_INTERVAL)):
                 vol.All(number(5, 1440, "min"), vol.Coerce(int)),

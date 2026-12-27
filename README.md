@@ -53,7 +53,7 @@ Open **Settings -> Devices & Services -> BMR HC64 -> Configure** to change:
 - **Refresh interval** (default 60 s, 30-3600 s): how often the data is loaded from the controller. One refresh sends
   one request per circuit plus about a dozen others.
 - **Synchronize the controller clock with Home Assistant** (default on), **Clock drift that starts a synchronization**
-  (default 15 s, 5-60 s) and **Clock check interval** (default 60 min) - see below.
+  (default 30 s, 30-120 s) and **Clock check interval** (default 60 min) - see below.
 - **Program that Home Assistant may overwrite** - only shown if ventilation is enabled, see [Ventilation](#ventilation).
 
 ### Controller clock and login
@@ -69,6 +69,11 @@ The integration now
   change) and, if it is off by the configured drift or more, sets it to Home Assistant's local time. The clock is
   measured to about 1 s although the controller reports whole minutes, it is never set between 23:55 and 00:05,
   and the result is checked right after the change.
+
+The controller keeps its own seconds when its clock is set: it takes the date, hours and minutes only (the same holds
+for the web interface). A sync therefore moves the clock by whole minutes and leaves it up to 30 s off (for example
+-2 min 18 s becomes -18 s); if the first write leaves it more than 30 s off, a second write corrects the minute. That is
+why the drift that starts a synchronization is at least 30 s - a lower one would set the clock again at every check.
 
 Home Assistant's time zone (**Settings -> System -> General**) must be the one the controller should run in.
 
