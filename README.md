@@ -60,7 +60,7 @@ Open **Settings -> Devices & Services -> BMR HC64 -> Configure** to change:
 The controller has no NTP, its clock has to be set by hand and it can be far off (e.g. after a power outage). The login
 depends on its clock: the web interface (and this integration) hashes the credentials with the day of the month and
 the controller checks them against its own date. With a clock ahead or behind, every login between the controller's
-midnight and Home Assistant's midnight failed and the integration stayed unavailable for up to several hours.
+midnight and Home Assistant's midnight failed and the integration stayed unavailable for more than an hour.
 
 The integration now
 - tries the neighbouring days when the login for today fails and remembers the day that worked (a warning is logged),
