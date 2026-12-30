@@ -23,10 +23,18 @@
     "options": {
       "step": {
         "init": {
-          "title": "Větrání",
-          "description": "Jednotka neumí spustit větrání na zadaný výkon, řídí se jen svými režimy. Když Home Assistantu dovolíte jeden z nich přepisovat, půjde nastavit libovolný výkon 0-100 %. Původní režim se vrátí, jakmile zvolíte předvolbu Auto nebo jinou předvolbu. Nechte prázdné, pokud se mají používat jen režimy, které běží celý den na jeden výkon.",
+          "title": "Nastavení",
+          "description": "Interval načítání dat a synchronizace hodin jednotky s Home Assistantem (jednotka nemá NTP, rozjeté hodiny kolem půlnoci znemožní přihlášení).",
           "data": {
-            "ventilation_program": "Režim, který smí Home Assistant přepisovat"
+            "ventilation_program": "Režim, který smí Home Assistant přepisovat",
+            "scan_interval": "Interval načítání",
+            "clock_sync": "Synchronizovat hodiny jednotky s Home Assistantem",
+            "clock_max_drift": "Odchylka hodin, která spustí synchronizaci",
+            "clock_check_interval": "Interval kontroly hodin"
+          },
+          "data_description": {
+            "clock_max_drift": "Nejméně 30 s: jednotka si při nastavení času zachová vlastní sekundy (přijme jen datum, hodiny a minuty), takže po synchronizaci může zůstat odchylka až 30 s.",
+            "ventilation_program": "Jednotka neumí spustit větrání na zadaný výkon, řídí se jen svými režimy. Když Home Assistantu dovolíte jeden z nich přepisovat, půjde nastavit libovolný výkon 0-100 %. Původní režim se vrátí, jakmile zvolíte předvolbu Auto nebo jinou předvolbu. Nechte prázdné, pokud se mají používat jen režimy, které běží celý den na jeden výkon."
           }
         }
       },
@@ -40,7 +48,15 @@
           "name": "HDO - nízký tarif"
         }
       },
+      "button": {
+        "sync_clock": {
+          "name": "Synchronizovat hodiny"
+        }
+      },
       "sensor": {
+        "clock_offset": {
+          "name": "Odchylka hodin"
+        },
         "ventilation_speed": {
           "name": "Ventilace"
         },

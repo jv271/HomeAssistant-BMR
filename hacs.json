@@ -1,14 +1,6 @@
 {
     "name": "BMR",
     "render_readme": true,
-    "domains": [
-      "climate",
-      "sensor",
-      "binary_sensor",
-      "switch",
-      "cover",
-      "fan"
-    ],
     "country": "CZ",
     "homeassistant": "2024.11.0"
 }

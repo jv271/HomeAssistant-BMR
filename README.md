@@ -48,6 +48,35 @@ You don't need to be logged in to the BMR web interface while adding the integra
 controller out after 15 minutes, for everyone including Home Assistant. The integration logs in again at its next
 update, so you may see one failed update in the log, but it's better to close the BMR web interface when you're done.
 
+### Options
+Open **Settings -> Devices & Services -> BMR HC64 -> Configure** to change:
+- **Refresh interval** (default 60 s, 30-3600 s): how often the data is loaded from the controller. One refresh sends
+  one request per circuit plus about a dozen others.
+- **Synchronize the controller clock with Home Assistant** (default on), **Clock drift that starts a synchronization**
+  (default 30 s, 30-120 s) and **Clock check interval** (default 60 min) - see below.
+- **Program that Home Assistant may overwrite** - only shown if ventilation is enabled, see [Ventilation](#ventilation).
+
+### Controller clock and login
+The controller has no NTP, its clock has to be set by hand and it can be far off (e.g. after a power outage). The login
+depends on its clock: the web interface (and this integration) hashes the credentials with the day of the month and
+the controller checks them against its own date. With a clock ahead or behind, every login between the controller's
+midnight and Home Assistant's midnight failed and the integration stayed unavailable for up to several hours.
+
+The integration now
+- tries the neighbouring days when the login for today fails and remembers the day that worked (a warning is logged),
+- retries a failed request only once, after logging in again (no request storm while the controller refuses logins),
+- checks the controller clock in the background (two requests per check, at the moments the controller minute should
+  change) and, if it is off by the configured drift or more, sets it to Home Assistant's local time. The clock is
+  measured to about 1 s although the controller reports whole minutes, it is never set between 23:55 and 00:05,
+  and the result is checked right after the change.
+
+The controller keeps its own seconds when its clock is set: it takes the date, hours and minutes only (the same holds
+for the web interface). A sync therefore moves the clock by whole minutes and leaves it up to 30 s off (for example
+-2 min 18 s becomes -18 s); if the first write leaves it more than 30 s off, a second write corrects the minute. That is
+why the drift that starts a synchronization is at least 30 s - a lower one would set the clock again at every check.
+
+Home Assistant's time zone (**Settings -> System -> General**) must be the one the controller should run in.
+
 ## Provided Entities
 ### Binary Sensors
 - **HDO - Low Tariff**: Indicates the state of the low electricity tariff.
@@ -56,6 +85,12 @@ update, so you may see one failed update in the log, but it's better to close th
 - **Ventilation**: Ventilation speed.
 - **CO2**: CO2 level in PPM. The controller now and then reads 0 for a moment, the last value is kept then. Unknown if zeros last over 5 minutes.
 - **Outdoor temperature**: Temperature from the WTR01 module. Only created if the module is installed.
+- **Clock offset** (diagnostic): the controller clock minus Home Assistant's time in seconds, from the last exact
+  measurement (after a start or when the clock was found off).
+
+### Buttons
+- **Synchronize clock**: sets the controller clock to Home Assistant's time now (it waits for the start of the next
+  minute) and checks the result.
 
 ### Covers
 - Each roller shutter is represented as a cover entity (blinds with tiltable slats also support tilt).
