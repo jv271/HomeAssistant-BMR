@@ -23,10 +23,18 @@
   "options": {
     "step": {
       "init": {
-        "title": "Ventilation",
-        "description": "The controller can't be told to run the ventilation at a given power, it only follows its programs. If you let Home Assistant overwrite one of them, you can set any power from 0 to 100 %. The original program is put back when you choose the Auto preset or another preset. Leave empty to use only the programs that run at one power all day.",
+        "title": "Options",
+        "description": "Refresh interval of the data and synchronization of the controller clock with Home Assistant (the controller has no NTP, a drifting clock breaks the login around midnight).",
         "data": {
-          "ventilation_program": "Program that Home Assistant may overwrite"
+          "ventilation_program": "Program that Home Assistant may overwrite",
+          "scan_interval": "Refresh interval",
+          "clock_sync": "Synchronize the controller clock with Home Assistant",
+          "clock_max_drift": "Clock drift that starts a synchronization",
+          "clock_check_interval": "Clock check interval"
+        },
+        "data_description": {
+          "clock_max_drift": "At least 30 s: the controller keeps its own seconds when its clock is set (it takes the date, hours and minutes only), so a sync leaves it up to 30 s off.",
+          "ventilation_program": "The controller can't be told to run the ventilation at a given power, it only follows its programs. If you let Home Assistant overwrite one of them, you can set any power from 0 to 100 %. The original program is put back when you choose the Auto preset or another preset. Leave empty to use only the programs that run at one power all day."
         }
       }
     },
@@ -46,6 +54,9 @@
       },
       "outdoor_temperature": {
         "name": "Outdoor temperature"
+      },
+      "clock_offset": {
+        "name": "Clock offset"
       }
     },
     "switch": {
@@ -54,6 +65,11 @@
       },
       "summer_mode": {
         "name": "BMR Summer Mode"
+      }
+    },
+    "button": {
+      "sync_clock": {
+        "name": "Synchronize clock"
       }
     }
   }
