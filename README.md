@@ -131,6 +131,13 @@ Home Assistant's time zone (**Settings -> System -> General**) must be the one t
 - **Away Mode**: A switch to enable or disable Away/Low mode globally for the system. This keeps all the circuit assignments intact.
 - **Summer Mode**: A switch to enable or disable Summer mode globally for the system. This keeps all the circuit assignments intact.
 
+## Development
+Tests use [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component):
+```bash
+pip install -r requirements_test.txt
+pytest
+```
+
 ## License
 This project is licensed under the **Apache 2.0** license.
 
